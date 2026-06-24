@@ -1,0 +1,168 @@
+namespace: milvus
+
+base:
+  defines: runnable
+
+  metadata:
+    name: Milvus
+    description: |
+      Reusable Milvus standalone vector database component. This base defines
+      the Milvus service only and expects inheriting templates to connect
+      external metadata and object-storage services. Compatible Monk packages
+      include self-hosted etcd for metadata and MinIO or another S3-compatible
+      object store. Standalone mode uses Milvus RocksMQ by default, so no
+      external Pulsar package is required.
+    tags: milvus, vector-database, vector-search, ann, rag, component
+    website: https://milvus.io/
+    source: https://github.com/milvus-io/milvus
+    publisher: monk.io
+    icon: https://milvus.io/favicon.ico
+    private: false
+
+  variables:
+    milvus-image-tag:
+      type: string
+      value: v2.6.18
+      description: Public Docker Hub milvusdb/milvus image tag to run.
+    grpc-port:
+      type: int
+      env: PROXY_PORT
+      value: 19530
+      description: Milvus gRPC API port inside the Monk network.
+    management-port:
+      type: int
+      env: METRICS_PORT
+      value: 9091
+      description: Milvus management HTTP port inside the Monk network, including /healthz and /livez.
+    etcd-host:
+      type: string
+      value: ""
+      description: etcd hostname. Inheriting templates should read this from the metadata connection.
+    etcd-port:
+      type: int
+      value: 2379
+      description: etcd client port. Inheriting templates should read this from the metadata connection.
+    etcd-endpoints:
+      type: string
+      env: ETCD_ENDPOINTS
+      value: <- `${etcd-host}:${etcd-port}`
+      description: etcd endpoints passed to Milvus metadata service discovery.
+    etcd-auth-enabled:
+      type: string
+      env: ETCD_AUTH_ENABLED
+      value: "false"
+      description: Whether Milvus uses etcd authentication.
+    etcd-auth-username:
+      type: string
+      env: ETCD_AUTH_USERNAME
+      value: root
+      description: Sensitive etcd username. Set when etcd authentication is enabled.
+    etcd-auth-password:
+      type: string
+      env: ETCD_AUTH_PASSWORD
+      value: ""
+      description: Sensitive etcd password. Inheriting secure templates should set a generated value or secret("etcd-root-password").
+    object-storage-host:
+      type: string
+      value: ""
+      description: S3-compatible object storage hostname. Inheriting templates should read this from the object-storage connection.
+    object-storage-port:
+      type: int
+      value: 9000
+      description: S3-compatible object storage port. Inheriting templates should read this from the object-storage connection.
+    minio-address:
+      type: string
+      env: MINIO_ADDRESS
+      value: <- `${object-storage-host}:${object-storage-port}`
+      description: S3-compatible object storage host and port passed to Milvus.
+    minio-access-key-id:
+      type: string
+      env: MINIO_ACCESS_KEY_ID
+      value: ""
+      description: Sensitive S3 access key. Inheriting templates should set a generated value or secret("minio-root-user").
+    minio-secret-access-key:
+      type: string
+      env: MINIO_SECRET_ACCESS_KEY
+      value: ""
+      description: Sensitive S3 secret key. Inheriting templates should set a generated value or secret("minio-root-password").
+    minio-use-ssl:
+      type: string
+      env: MINIO_USE_SSL
+      value: "false"
+      description: Whether Milvus uses TLS when connecting to S3-compatible object storage.
+    minio-region:
+      type: string
+      env: MINIO_REGION
+      value: us-east-1
+      description: S3 region passed to Milvus object storage configuration.
+    minio-bucket-name:
+      type: string
+      env: MINIO_BUCKET_NAME
+      value: milvus-bucket
+      description: S3 bucket name Milvus creates and uses for vector data.
+    minio-root-path:
+      type: string
+      env: MINIO_ROOT_PATH
+      value: files
+      description: Object key prefix where Milvus stores data in the bucket.
+    mq-type:
+      type: string
+      env: MQ_TYPE
+      value: rocksmq
+      description: Milvus message queue implementation. Standalone mode uses embedded RocksMQ.
+    authorization-enabled:
+      type: string
+      env: COMMON_SECURITY_AUTHORIZATION_ENABLED
+      value: "false"
+      description: Whether Milvus API authorization is enabled. Production stacks set this to "true".
+    root-password:
+      type: string
+      env: COMMON_SECURITY_DEFAULT_ROOT_PASSWORD
+      value: ""
+      description: Sensitive Milvus root password. Inheriting secure templates should set a generated value or secret("milvus-root-password").
+    root-should-bind-role:
+      type: string
+      env: COMMON_SECURITY_ROOT_SHOULD_BIND_ROLE
+      value: "true"
+      description: Whether Milvus binds the root user role when authorization is enabled.
+    storage-volume-name:
+      type: string
+      value: milvus
+      description: Monk volume subdirectory used for persistent Milvus local and RocksMQ data.
+
+  permitted-secrets:
+    milvus-root-password: true
+    etcd-root-password: true
+    minio-root-user: true
+    minio-root-password: true
+
+  containers:
+    milvus:
+      image: milvusdb/milvus
+      image-tag: <- $milvus-image-tag
+      restart: unless-stopped
+      paths:
+        - <- `${volume-path}/${storage-volume-name}:/var/lib/milvus`
+      bash: |
+        /bin/bash -ec 'exec milvus run standalone'
+
+  services:
+    grpc:
+      container: milvus
+      port: <- $grpc-port
+      protocol: tcp
+      publish: false
+      description: Private Milvus gRPC API endpoint for SDK clients and connected Monk workloads.
+    management:
+      container: milvus
+      port: <- $management-port
+      protocol: tcp
+      publish: false
+      description: Private Milvus management HTTP endpoint exposing /healthz and /livez.
+
+  checks:
+    readiness:
+      code: http-get-service("milvus/base", "management", "/healthz") get-member("status") 200 eq?
+      period: 15
+      initialDelay: 90
+      attempts: 60
