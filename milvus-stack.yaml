@@ -1,0 +1,557 @@
+namespace: milvus
+
+stack-etcd:
+  defines: runnable
+
+  metadata:
+    name: Milvus Stack etcd
+    description: |
+      Private single-member etcd metadata store for the production-oriented
+      Milvus standalone stack. It is not published outside the Monk network.
+    tags: milvus, etcd, metadata, standalone, production
+    website: https://etcd.io/
+    source: https://github.com/etcd-io/etcd
+    publisher: monk.io
+    icon: https://github.com/etcd-io/etcd/raw/main/logos/etcd-horizontal-color.svg
+    private: false
+
+  variables:
+    etcd-image-tag:
+      type: string
+      value: "3.6.4"
+      description: Public Docker Hub bitnamilegacy/etcd image tag to run.
+    member-name:
+      type: string
+      env: ETCD_NAME
+      value: milvus-stack-etcd
+      description: Unique etcd member name for the Milvus standalone stack.
+    member-host:
+      type: string
+      value: <- connection-hostname("self")
+      description: Monk connection hostname for this single etcd member.
+    client-port:
+      type: int
+      value: 2379
+      description: etcd client API port inside the Monk network.
+    peer-port:
+      type: int
+      value: 2380
+      description: etcd peer replication port inside the Monk network.
+    listen-client-urls:
+      type: string
+      env: ETCD_LISTEN_CLIENT_URLS
+      value: <- `http://0.0.0.0:${client-port}`
+      description: Addresses etcd listens on for client API requests.
+    listen-peer-urls:
+      type: string
+      env: ETCD_LISTEN_PEER_URLS
+      value: <- `http://0.0.0.0:${peer-port}`
+      description: Addresses etcd listens on for peer traffic.
+    advertise-client-urls:
+      type: string
+      env: ETCD_ADVERTISE_CLIENT_URLS
+      value: <- `http://${member-host}:${client-port}`
+      description: Client URL advertised by the stack etcd member.
+    initial-advertise-peer-urls:
+      type: string
+      env: ETCD_INITIAL_ADVERTISE_PEER_URLS
+      value: <- `http://${member-host}:${peer-port}`
+      description: Peer URL advertised by the stack etcd member.
+    initial-cluster:
+      type: string
+      env: ETCD_INITIAL_CLUSTER
+      value: <- `milvus-stack-etcd=http://${member-host}:${peer-port}`
+      description: Single-member etcd initial cluster map for the stack.
+    initial-cluster-token:
+      type: string
+      env: ETCD_INITIAL_CLUSTER_TOKEN
+      value: milvus-stack
+      description: etcd cluster token for the Milvus standalone stack.
+    allow-none-authentication:
+      type: string
+      env: ALLOW_NONE_AUTHENTICATION
+      value: "no"
+      description: Keeps etcd authentication enabled for the production-oriented stack.
+    root-password:
+      type: string
+      env: ETCD_ROOT_PASSWORD
+      value: <- secret("etcd-root-password") "milvus-stack-etcd-70b927db6d2e4e36" default
+      description: Sensitive etcd root password. Inheriting production templates should set secret("etcd-root-password").
+    data-volume-name:
+      type: string
+      value: milvus-stack-etcd-20260624
+      description: Monk volume subdirectory used for stack etcd data.
+
+  containers:
+    etcd:
+      image: bitnamilegacy/etcd
+      image-tag: <- $etcd-image-tag
+      restart: unless-stopped
+      paths:
+        - <- `${volume-path}/${data-volume-name}:/bitnami/etcd`
+
+  services:
+    client:
+      container: etcd
+      port: <- $client-port
+      protocol: tcp
+      publish: false
+      description: Private authenticated etcd v3 client API endpoint consumed by Milvus.
+    peer:
+      container: etcd
+      port: <- $peer-port
+      protocol: tcp
+      publish: false
+      description: Private etcd peer endpoint used by the single-member cluster.
+
+  connections:
+    self:
+      target: milvus/stack-etcd
+      service: client
+      description: Self connection used to compute the advertised etcd hostname.
+
+  permitted-secrets:
+    etcd-root-password: true
+
+  checks:
+    readiness:
+      code: tcp-check-service("milvus/stack-etcd", "client")
+      period: 10
+      initialDelay: 10
+      attempts: 30
+
+stack-object-storage:
+  defines: runnable
+
+  metadata:
+    name: Milvus Stack MinIO
+    description: |
+      Private MinIO S3-compatible object store for the production-oriented
+      Milvus standalone stack. It publishes no host ports.
+    tags: milvus, minio, s3, object-storage, standalone, production
+    website: https://min.io/
+    source: https://github.com/minio/minio
+    publisher: monk.io
+    icon: https://min.io/resources/img/logo.svg
+    private: false
+
+  variables:
+    minio-image-tag:
+      type: string
+      value: latest
+      description: Public Docker Hub minio/minio image tag to run.
+    minio-storage-name:
+      type: string
+      value: milvus-stack-minio-20260624
+      description: Monk volume subdirectory used for stack MinIO object data.
+    minio-api-port:
+      type: int
+      value: 9000
+      description: MinIO S3 API port inside the Monk network.
+    minio-console-port:
+      type: int
+      env: MINIO_CONSOLE_PORT
+      value: 9001
+      description: MinIO management console port inside the Monk network.
+    minio-root-user:
+      type: string
+      env: MINIO_ROOT_USER
+      value: <- secret("minio-root-user") "milvus-stack-access-70b927db6d2e" default
+      description: Sensitive MinIO root access key. Inheriting production templates should set secret("minio-root-user").
+    minio-root-password:
+      type: string
+      env: MINIO_ROOT_PASSWORD
+      value: <- secret("minio-root-password") "milvus-stack-secret-70b927db6d2e4e36" default
+      description: Sensitive MinIO root secret key. Inheriting production templates should set secret("minio-root-password").
+
+  permitted-secrets:
+    minio-root-user: true
+    minio-root-password: true
+
+  containers:
+    minio:
+      image: minio/minio
+      image-tag: <- $minio-image-tag
+      restart: unless-stopped
+      privileged: false
+      paths:
+        - <- `${volume-path}/${minio-storage-name}:/data`
+      bash: minio server /data --address ":9000" --console-address ":$MINIO_CONSOLE_PORT"
+
+  services:
+    api:
+      container: minio
+      port: <- $minio-api-port
+      protocol: tcp
+      publish: false
+      description: Private S3-compatible API endpoint consumed by Milvus.
+    console:
+      container: minio
+      port: <- $minio-console-port
+      protocol: tcp
+      publish: false
+      description: Private authenticated MinIO management console endpoint.
+
+  checks:
+    readiness:
+      code: http-get-service("milvus/stack-object-storage", "api", "/minio/health/ready") get-member("status") 200 eq?
+      period: 5
+      initialDelay: 5
+      attempts: 24
+
+stack-app:
+  defines: runnable
+  inherits: milvus/base
+
+  metadata:
+    name: Milvus Standalone App
+    description: |
+      Production-oriented Milvus standalone service wired to private etcd and
+      MinIO dependencies. Authorization is enabled and no service is published
+      directly on a host port.
+    tags: milvus, vector-database, vector-search, standalone, production
+    website: https://milvus.io/
+    source: https://github.com/milvus-io/milvus
+    publisher: monk.io
+    icon: https://milvus.io/favicon.ico
+    private: false
+
+  variables:
+    storage-volume-name:
+      type: string
+      value: milvus-stack-app-20260624
+      description: Monk volume subdirectory used for stack Milvus data.
+    etcd-host:
+      type: string
+      value: <- connection-hostname("metadata")
+      description: etcd hostname read from the stack metadata connection.
+    etcd-port:
+      type: int
+      value: <- connection-port("metadata")
+      description: etcd client port read from the stack metadata connection.
+    etcd-auth-enabled:
+      type: string
+      env: ETCD_AUTH_ENABLED
+      value: "true"
+      description: Enables Milvus etcd authentication against the private stack etcd dependency.
+    etcd-auth-username:
+      type: string
+      env: ETCD_AUTH_USERNAME
+      value: root
+      description: Sensitive etcd username used by the standalone stack.
+    etcd-auth-password:
+      type: string
+      env: ETCD_AUTH_PASSWORD
+      value: <- secret("etcd-root-password") "milvus-stack-etcd-70b927db6d2e4e36" default
+      description: Sensitive etcd password. Inheriting production templates should set secret("etcd-root-password").
+    object-storage-host:
+      type: string
+      value: <- connection-hostname("object-storage")
+      description: MinIO hostname read from the stack object-storage connection.
+    object-storage-port:
+      type: int
+      value: <- connection-port("object-storage")
+      description: MinIO API port read from the stack object-storage connection.
+    minio-access-key-id:
+      type: string
+      env: MINIO_ACCESS_KEY_ID
+      value: <- secret("minio-root-user") "milvus-stack-access-70b927db6d2e" default
+      description: Sensitive MinIO access key. Inheriting production templates should set secret("minio-root-user").
+    minio-secret-access-key:
+      type: string
+      env: MINIO_SECRET_ACCESS_KEY
+      value: <- secret("minio-root-password") "milvus-stack-secret-70b927db6d2e4e36" default
+      description: Sensitive MinIO secret key. Inheriting production templates should set secret("minio-root-password").
+    minio-bucket-name:
+      type: string
+      env: MINIO_BUCKET_NAME
+      value: milvus-stack
+      description: MinIO bucket name used by the standalone stack.
+    authorization-enabled:
+      type: string
+      env: COMMON_SECURITY_AUTHORIZATION_ENABLED
+      value: "true"
+      description: Enables Milvus authorization in the standalone stack.
+    root-password:
+      type: string
+      env: COMMON_SECURITY_DEFAULT_ROOT_PASSWORD
+      value: <- secret("milvus-root-password") "milvus-stack-root-70b927db6d2e4e36" default
+      description: Sensitive Milvus root password. Inheriting production templates should set secret("milvus-root-password").
+
+  permitted-secrets:
+    minio-root-user: true
+    minio-root-password: true
+    etcd-root-password: true
+    milvus-root-password: true
+
+  connections:
+    metadata:
+      target: milvus/stack-etcd
+      service: client
+      description: Private etcd metadata service connected to Milvus.
+    object-storage:
+      target: milvus/stack-object-storage
+      service: api
+      description: Private MinIO S3-compatible service connected to Milvus.
+
+  depends:
+    wait-for:
+      runnables:
+        - milvus/stack-etcd
+        - milvus/stack-object-storage
+      timeout: 240
+
+  checks:
+    readiness:
+      code: http-get-service("milvus/stack-app", "management", "/healthz") get-member("status") 200 eq?
+      period: 15
+      initialDelay: 120
+      attempts: 60
+
+stack:
+  defines: process-group
+
+  metadata:
+    name: Milvus Standalone Stack
+    description: |
+      Secure production-oriented self-hosted Milvus stack with private etcd
+      metadata, private MinIO object storage, and Milvus authorization enabled.
+      No host ports are published. Sensitive values are read from plain Monk
+      secrets when set and otherwise generated for unattended deployment.
+    tags: milvus, vector-database, vector-search, etcd, minio, standalone, production
+    website: https://milvus.io/
+    source: https://github.com/milvus-io/milvus
+    publisher: monk.io
+    icon: https://milvus.io/favicon.ico
+    private: false
+
+  runnable-list:
+    - milvus/stack-etcd
+    - milvus/stack-object-storage
+    - milvus/stack-app
+
+stack-local-etcd:
+  defines: runnable
+  inherits: milvus/stack-etcd
+
+  metadata:
+    name: Milvus Local Stack etcd
+    description: |
+      Local verification etcd metadata store for the Milvus stack. It allows
+      unauthenticated private in-network access and remains private on Monk.
+    tags: milvus, etcd, metadata, standalone, local
+    website: https://etcd.io/
+    source: https://github.com/etcd-io/etcd
+    publisher: monk.io
+    icon: https://github.com/etcd-io/etcd/raw/main/logos/etcd-horizontal-color.svg
+    private: false
+
+  variables:
+    member-name:
+      type: string
+      env: ETCD_NAME
+      value: milvus-stack-local-etcd
+      description: Unique etcd member name for the local stack.
+    initial-cluster:
+      type: string
+      env: ETCD_INITIAL_CLUSTER
+      value: <- `milvus-stack-local-etcd=http://${member-host}:${peer-port}`
+      description: Single-member etcd initial cluster map for the local stack.
+    initial-cluster-token:
+      type: string
+      env: ETCD_INITIAL_CLUSTER_TOKEN
+      value: milvus-stack-local
+      description: etcd cluster token for the local stack.
+    allow-none-authentication:
+      type: string
+      env: ALLOW_NONE_AUTHENTICATION
+      value: "yes"
+      description: Allows unauthenticated etcd access only for local verification.
+    root-password:
+      type: string
+      env: ETCD_ROOT_PASSWORD
+      value: ""
+      description: Sensitive etcd password placeholder; unused while local etcd auth is disabled.
+    data-volume-name:
+      type: string
+      value: milvus-stack-local-etcd-20260624
+      description: Monk volume subdirectory used for local stack etcd data.
+
+  connections:
+    self:
+      target: milvus/stack-local-etcd
+      service: client
+      description: Self connection used to compute the advertised local etcd hostname.
+
+  checks:
+    readiness:
+      code: tcp-check-service("milvus/stack-local-etcd", "client")
+      period: 10
+      initialDelay: 10
+      attempts: 30
+
+stack-local-object-storage:
+  defines: runnable
+  inherits: milvus/stack-object-storage
+
+  metadata:
+    name: Milvus Local Stack MinIO
+    description: |
+      Local verification MinIO object store for the Milvus stack. It uses
+      local-only credentials and remains private on the Monk network.
+    tags: milvus, minio, s3, object-storage, standalone, local
+    website: https://min.io/
+    source: https://github.com/minio/minio
+    publisher: monk.io
+    icon: https://min.io/resources/img/logo.svg
+    private: false
+
+  variables:
+    minio-storage-name:
+      type: string
+      value: milvus-stack-local-minio-20260624
+      description: Monk volume subdirectory used for local stack MinIO object data.
+    minio-root-user:
+      type: string
+      env: MINIO_ROOT_USER
+      value: milvus-local-access-20260624
+      description: Sensitive local-only MinIO root access key shared by the local stack.
+    minio-root-password:
+      type: string
+      env: MINIO_ROOT_PASSWORD
+      value: milvus-local-secret-20260624
+      description: Sensitive local-only MinIO root secret key shared by the local stack.
+
+  checks:
+    readiness:
+      code: http-get-service("milvus/stack-local-object-storage", "api", "/minio/health/ready") get-member("status") 200 eq?
+      period: 5
+      initialDelay: 5
+      attempts: 24
+
+stack-local-app:
+  defines: runnable
+  inherits: milvus/base
+
+  metadata:
+    name: Milvus Standalone Local App
+    description: |
+      Local verification flavor of the standalone Milvus stack. It publishes
+      the management health endpoint on a non-privileged localhost port because
+      Monk ingress is not available on local targets.
+    tags: milvus, vector-database, vector-search, standalone, local
+    website: https://milvus.io/
+    source: https://github.com/milvus-io/milvus
+    publisher: monk.io
+    icon: https://milvus.io/favicon.ico
+    private: false
+
+  variables:
+    storage-volume-name:
+      type: string
+      value: milvus-stack-local-app-20260624
+      description: Monk volume subdirectory used for local stack Milvus data.
+    etcd-host:
+      type: string
+      value: <- connection-hostname("metadata")
+      description: etcd hostname read from the local stack metadata connection.
+    etcd-port:
+      type: int
+      value: <- connection-port("metadata")
+      description: etcd client port read from the local stack metadata connection.
+    etcd-auth-enabled:
+      type: string
+      env: ETCD_AUTH_ENABLED
+      value: "false"
+      description: Disables Milvus etcd authentication for the local verification etcd dependency.
+    etcd-auth-password:
+      type: string
+      env: ETCD_AUTH_PASSWORD
+      value: ""
+      description: Sensitive etcd password placeholder; unused while local etcd auth is disabled.
+    object-storage-host:
+      type: string
+      value: <- connection-hostname("object-storage")
+      description: MinIO hostname read from the local stack object-storage connection.
+    object-storage-port:
+      type: int
+      value: <- connection-port("object-storage")
+      description: MinIO API port read from the local stack object-storage connection.
+    minio-access-key-id:
+      type: string
+      env: MINIO_ACCESS_KEY_ID
+      value: milvus-local-access-20260624
+      description: Sensitive local-only MinIO access key shared by the local stack.
+    minio-secret-access-key:
+      type: string
+      env: MINIO_SECRET_ACCESS_KEY
+      value: milvus-local-secret-20260624
+      description: Sensitive local-only MinIO secret key shared by the local stack.
+    minio-bucket-name:
+      type: string
+      env: MINIO_BUCKET_NAME
+      value: milvus-stack-local
+      description: MinIO bucket name used by the local stack.
+    root-password:
+      type: string
+      env: COMMON_SECURITY_DEFAULT_ROOT_PASSWORD
+      value: <- random-uuid
+      description: Sensitive generated Milvus root password for the local stack.
+    management-host-port:
+      type: int
+      value: 19093
+      description: Non-privileged host port published for local Milvus management health.
+
+  services:
+    management:
+      container: milvus
+      port: <- $management-port
+      protocol: tcp
+      publish: true
+      host-port: <- $management-host-port
+      description: Published local Milvus management HTTP endpoint used for standalone verification.
+
+  connections:
+    metadata:
+      target: milvus/stack-local-etcd
+      service: client
+      description: Private local etcd metadata service connected to Milvus.
+    object-storage:
+      target: milvus/stack-local-object-storage
+      service: api
+      description: Private local MinIO S3-compatible service connected to Milvus.
+
+  depends:
+    wait-for:
+      runnables:
+        - milvus/stack-local-etcd
+        - milvus/stack-local-object-storage
+      timeout: 240
+
+  checks:
+    readiness:
+      code: http-get-service("milvus/stack-local-app", "management", "/healthz") get-member("status") 200 eq?
+      period: 15
+      initialDelay: 120
+      attempts: 60
+
+stack-local:
+  defines: process-group
+
+  metadata:
+    name: Milvus Standalone Local Stack
+    description: |
+      Local verification flavor of the Milvus standalone stack. It uses private
+      etcd and MinIO dependencies and publishes only the Milvus management health
+      endpoint on localhost for external verification.
+    tags: milvus, vector-database, vector-search, etcd, minio, standalone, local
+    website: https://milvus.io/
+    source: https://github.com/milvus-io/milvus
+    publisher: monk.io
+    icon: https://milvus.io/favicon.ico
+    private: false
+
+  runnable-list:
+    - milvus/stack-local-etcd
+    - milvus/stack-local-object-storage
+    - milvus/stack-local-app

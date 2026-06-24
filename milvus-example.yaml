@@ -1,0 +1,311 @@
+namespace: milvus
+
+example-etcd:
+  defines: runnable
+
+  metadata:
+    name: Milvus Component Example etcd
+    description: |
+      Single-member etcd metadata store used by the Milvus component example.
+      It stays private on the Monk network and allows unauthenticated in-network
+      access for local verification, matching upstream Milvus standalone compose.
+    tags: milvus, etcd, metadata, component, example, local
+    website: https://etcd.io/
+    source: https://github.com/etcd-io/etcd
+    publisher: monk.io
+    icon: https://github.com/etcd-io/etcd/raw/main/logos/etcd-horizontal-color.svg
+    private: false
+
+  variables:
+    etcd-image-tag:
+      type: string
+      value: "3.6.4"
+      description: Public Docker Hub bitnamilegacy/etcd image tag to run.
+    member-name:
+      type: string
+      env: ETCD_NAME
+      value: milvus-example-etcd
+      description: Unique etcd member name for the Milvus component example.
+    member-host:
+      type: string
+      value: <- connection-hostname("self")
+      description: Monk connection hostname for this single etcd member.
+    client-port:
+      type: int
+      value: 2379
+      description: etcd client API port inside the Monk network.
+    peer-port:
+      type: int
+      value: 2380
+      description: etcd peer replication port inside the Monk network.
+    listen-client-urls:
+      type: string
+      env: ETCD_LISTEN_CLIENT_URLS
+      value: <- `http://0.0.0.0:${client-port}`
+      description: Addresses etcd listens on for client API requests.
+    listen-peer-urls:
+      type: string
+      env: ETCD_LISTEN_PEER_URLS
+      value: <- `http://0.0.0.0:${peer-port}`
+      description: Addresses etcd listens on for peer traffic.
+    advertise-client-urls:
+      type: string
+      env: ETCD_ADVERTISE_CLIENT_URLS
+      value: <- `http://${member-host}:${client-port}`
+      description: Client URL advertised by the example etcd member.
+    initial-advertise-peer-urls:
+      type: string
+      env: ETCD_INITIAL_ADVERTISE_PEER_URLS
+      value: <- `http://${member-host}:${peer-port}`
+      description: Peer URL advertised by the example etcd member.
+    initial-cluster:
+      type: string
+      env: ETCD_INITIAL_CLUSTER
+      value: <- `milvus-example-etcd=http://${member-host}:${peer-port}`
+      description: Single-member etcd initial cluster map for the example.
+    initial-cluster-token:
+      type: string
+      env: ETCD_INITIAL_CLUSTER_TOKEN
+      value: milvus-example
+      description: etcd cluster token for the Milvus component example.
+    allow-none-authentication:
+      type: string
+      env: ALLOW_NONE_AUTHENTICATION
+      value: "yes"
+      description: Allows unauthenticated etcd access only for local example verification.
+    data-volume-name:
+      type: string
+      value: milvus-example-etcd-20260624
+      description: Monk volume subdirectory used for example etcd data.
+
+  containers:
+    etcd:
+      image: bitnamilegacy/etcd
+      image-tag: <- $etcd-image-tag
+      restart: unless-stopped
+      paths:
+        - <- `${volume-path}/${data-volume-name}:/bitnami/etcd`
+
+  services:
+    client:
+      container: etcd
+      port: <- $client-port
+      protocol: tcp
+      publish: false
+      description: Private etcd v3 client API endpoint consumed by Milvus.
+    peer:
+      container: etcd
+      port: <- $peer-port
+      protocol: tcp
+      publish: false
+      description: Private etcd peer endpoint used by the single-member cluster.
+
+  connections:
+    self:
+      target: milvus/example-etcd
+      service: client
+      description: Self connection used to compute the advertised etcd hostname.
+
+  checks:
+    readiness:
+      code: tcp-check-service("milvus/example-etcd", "client")
+      period: 10
+      initialDelay: 10
+      attempts: 30
+
+example-object-storage:
+  defines: runnable
+
+  metadata:
+    name: Milvus Component Example MinIO
+    description: |
+      Private MinIO S3-compatible object store used by the Milvus component
+      example. It publishes no host ports and remains private on the Monk network.
+    tags: milvus, minio, s3, object-storage, component, example, local
+    website: https://min.io/
+    source: https://github.com/minio/minio
+    publisher: monk.io
+    icon: https://min.io/resources/img/logo.svg
+    private: false
+
+  variables:
+    minio-image-tag:
+      type: string
+      value: latest
+      description: Public Docker Hub minio/minio image tag to run.
+    minio-storage-name:
+      type: string
+      value: milvus-example-minio-20260624
+      description: Monk volume subdirectory used for example MinIO object data.
+    minio-api-port:
+      type: int
+      value: 9000
+      description: MinIO S3 API port inside the Monk network.
+    minio-console-port:
+      type: int
+      env: MINIO_CONSOLE_PORT
+      value: 9001
+      description: MinIO management console port inside the Monk network.
+    minio-root-user:
+      type: string
+      env: MINIO_ROOT_USER
+      value: milvus-example-access-20260624
+      description: Sensitive local-only MinIO root access key shared by the component example.
+    minio-root-password:
+      type: string
+      env: MINIO_ROOT_PASSWORD
+      value: milvus-example-secret-20260624
+      description: Sensitive local-only MinIO root secret key shared by the component example.
+
+  containers:
+    minio:
+      image: minio/minio
+      image-tag: <- $minio-image-tag
+      restart: unless-stopped
+      privileged: false
+      paths:
+        - <- `${volume-path}/${minio-storage-name}:/data`
+      bash: minio server /data --address ":9000" --console-address ":$MINIO_CONSOLE_PORT"
+
+  services:
+    api:
+      container: minio
+      port: <- $minio-api-port
+      protocol: tcp
+      publish: false
+      description: Private S3-compatible API endpoint consumed by Milvus.
+    console:
+      container: minio
+      port: <- $minio-console-port
+      protocol: tcp
+      publish: false
+      description: Private authenticated MinIO management console endpoint.
+
+  checks:
+    readiness:
+      code: http-get-service("milvus/example-object-storage", "api", "/minio/health/ready") get-member("status") 200 eq?
+      period: 5
+      initialDelay: 5
+      attempts: 24
+
+example-app:
+  defines: runnable
+  inherits: milvus/base
+
+  metadata:
+    name: Milvus Component Example App
+    description: |
+      Component example Milvus service wired to concrete etcd and MinIO
+      dependencies. It publishes only the management health endpoint on a
+      non-privileged localhost port for local verification.
+    tags: milvus, vector-database, vector-search, component, example, local
+    website: https://milvus.io/
+    source: https://github.com/milvus-io/milvus
+    publisher: monk.io
+    icon: https://milvus.io/favicon.ico
+    private: false
+
+  variables:
+    storage-volume-name:
+      type: string
+      value: milvus-example-app-20260624
+      description: Monk volume subdirectory used for example Milvus data.
+    etcd-host:
+      type: string
+      value: <- connection-hostname("metadata")
+      description: etcd hostname read from the example metadata connection.
+    etcd-port:
+      type: int
+      value: <- connection-port("metadata")
+      description: etcd client port read from the example metadata connection.
+    object-storage-host:
+      type: string
+      value: <- connection-hostname("object-storage")
+      description: MinIO hostname read from the example object-storage connection.
+    object-storage-port:
+      type: int
+      value: <- connection-port("object-storage")
+      description: MinIO API port read from the example object-storage connection.
+    minio-access-key-id:
+      type: string
+      env: MINIO_ACCESS_KEY_ID
+      value: milvus-example-access-20260624
+      description: Sensitive local-only MinIO access key shared by the component example.
+    minio-secret-access-key:
+      type: string
+      env: MINIO_SECRET_ACCESS_KEY
+      value: milvus-example-secret-20260624
+      description: Sensitive local-only MinIO secret key shared by the component example.
+    minio-bucket-name:
+      type: string
+      env: MINIO_BUCKET_NAME
+      value: milvus-example
+      description: MinIO bucket name used by the component example.
+    authorization-enabled:
+      type: string
+      env: COMMON_SECURITY_AUTHORIZATION_ENABLED
+      value: "true"
+      description: Enables Milvus authorization for the component example.
+    root-password:
+      type: string
+      env: COMMON_SECURITY_DEFAULT_ROOT_PASSWORD
+      value: <- random-uuid
+      description: Sensitive generated Milvus root password for the component example.
+    management-host-port:
+      type: int
+      value: 19092
+      description: Non-privileged host port published for example Milvus management health.
+
+  services:
+    management:
+      container: milvus
+      port: <- $management-port
+      protocol: tcp
+      publish: true
+      host-port: <- $management-host-port
+      description: Published local Milvus management HTTP endpoint used for component example verification.
+
+  connections:
+    metadata:
+      target: milvus/example-etcd
+      service: client
+      description: Private etcd metadata service connected to the example Milvus app.
+    object-storage:
+      target: milvus/example-object-storage
+      service: api
+      description: Private MinIO S3-compatible service connected to the example Milvus app.
+
+  depends:
+    wait-for:
+      runnables:
+        - milvus/example-etcd
+        - milvus/example-object-storage
+      timeout: 240
+
+  checks:
+    readiness:
+      code: http-get-service("milvus/example-app", "management", "/healthz") get-member("status") 200 eq?
+      period: 15
+      initialDelay: 120
+      attempts: 60
+
+example:
+  defines: process-group
+
+  metadata:
+    name: Milvus Component Example
+    description: |
+      Component demonstration that composes the reusable Milvus base with
+      concrete private etcd metadata and MinIO object-storage dependencies.
+      It publishes the Milvus management health endpoint for local verification.
+    tags: milvus, vector-database, vector-search, etcd, minio, component, example, local
+    website: https://milvus.io/
+    source: https://github.com/milvus-io/milvus
+    publisher: monk.io
+    icon: https://milvus.io/favicon.ico
+    private: false
+
+  runnable-list:
+    - milvus/example-etcd
+    - milvus/example-object-storage
+    - milvus/example-app

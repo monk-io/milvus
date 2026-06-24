@@ -1,0 +1,4 @@
+LOAD milvus.yaml
+LOAD milvus-example.yaml
+LOAD milvus-stack.yaml
+ENTRY milvus/stack-local
