@@ -73,18 +73,19 @@ example-etcd:
       env: ALLOW_NONE_AUTHENTICATION
       value: "yes"
       description: Allows unauthenticated etcd access only for local example verification.
-    data-volume-name:
-      type: string
-      value: milvus-example-etcd-20260624
-      description: Monk volume subdirectory used for example etcd data.
 
   containers:
     etcd:
       image: bitnamilegacy/etcd
       image-tag: <- $etcd-image-tag
       restart: unless-stopped
-      paths:
-        - <- `${volume-path}/${data-volume-name}:/bitnami/etcd`
+      mounted-volumes:
+        etcd-data:
+          path: /bitnami/etcd
+
+  volumes:
+    etcd-data:
+      kind: local
 
   services:
     client:
@@ -133,10 +134,6 @@ example-object-storage:
       type: string
       value: latest
       description: Public Docker Hub minio/minio image tag to run.
-    minio-storage-name:
-      type: string
-      value: milvus-example-minio-20260624
-      description: Monk volume subdirectory used for example MinIO object data.
     minio-api-port:
       type: int
       value: 9000
@@ -163,9 +160,14 @@ example-object-storage:
       image-tag: <- $minio-image-tag
       restart: unless-stopped
       privileged: false
-      paths:
-        - <- `${volume-path}/${minio-storage-name}:/data`
+      mounted-volumes:
+        minio-data:
+          path: /data
       bash: minio server /data --address ":9000" --console-address ":$MINIO_CONSOLE_PORT"
+
+  volumes:
+    minio-data:
+      kind: local
 
   services:
     api:
@@ -206,10 +208,6 @@ example-app:
     private: false
 
   variables:
-    storage-volume-name:
-      type: string
-      value: milvus-example-app-20260624
-      description: Monk volume subdirectory used for example Milvus data.
     etcd-host:
       type: string
       value: <- connection-hostname("metadata")
