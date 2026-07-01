@@ -493,7 +493,6 @@ stack-local-app:
       container: milvus
       port: <- $management-port
       protocol: tcp
-      publish: true
       host-port: <- $management-host-port
       description: Published local Milvus management HTTP endpoint used for standalone verification.
 
