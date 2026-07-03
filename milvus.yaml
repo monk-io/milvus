@@ -125,10 +125,6 @@ base:
       env: COMMON_SECURITY_ROOT_SHOULD_BIND_ROLE
       value: "true"
       description: Whether Milvus binds the root user role when authorization is enabled.
-    storage-volume-name:
-      type: string
-      value: milvus
-      description: Monk volume subdirectory used for persistent Milvus local and RocksMQ data.
 
   permitted-secrets:
     milvus-root-password: true
@@ -141,10 +137,15 @@ base:
       image: milvusdb/milvus
       image-tag: <- $milvus-image-tag
       restart: unless-stopped
-      paths:
-        - <- `${volume-path}/${storage-volume-name}:/var/lib/milvus`
+      mounted-volumes:
+        milvus-data:
+          path: /var/lib/milvus
       bash: |
         /bin/bash -ec 'exec milvus run standalone'
+
+  volumes:
+    milvus-data:
+      kind: local
 
   services:
     grpc:

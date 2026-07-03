@@ -77,18 +77,19 @@ stack-etcd:
       env: ETCD_ROOT_PASSWORD
       value: <- secret("etcd-root-password") "milvus-stack-etcd-70b927db6d2e4e36" default
       description: Sensitive etcd root password. Inheriting production templates should set secret("etcd-root-password").
-    data-volume-name:
-      type: string
-      value: milvus-stack-etcd-20260624
-      description: Monk volume subdirectory used for stack etcd data.
 
   containers:
     etcd:
       image: bitnamilegacy/etcd
       image-tag: <- $etcd-image-tag
       restart: unless-stopped
-      paths:
-        - <- `${volume-path}/${data-volume-name}:/bitnami/etcd`
+      mounted-volumes:
+        etcd-data:
+          path: /bitnami/etcd
+
+  volumes:
+    etcd-data:
+      kind: local
 
   services:
     client:
@@ -140,10 +141,6 @@ stack-object-storage:
       type: string
       value: latest
       description: Public Docker Hub minio/minio image tag to run.
-    minio-storage-name:
-      type: string
-      value: milvus-stack-minio-20260624
-      description: Monk volume subdirectory used for stack MinIO object data.
     minio-api-port:
       type: int
       value: 9000
@@ -174,9 +171,14 @@ stack-object-storage:
       image-tag: <- $minio-image-tag
       restart: unless-stopped
       privileged: false
-      paths:
-        - <- `${volume-path}/${minio-storage-name}:/data`
+      mounted-volumes:
+        minio-data:
+          path: /data
       bash: minio server /data --address ":9000" --console-address ":$MINIO_CONSOLE_PORT"
+
+  volumes:
+    minio-data:
+      kind: local
 
   services:
     api:
@@ -217,10 +219,6 @@ stack-app:
     private: false
 
   variables:
-    storage-volume-name:
-      type: string
-      value: milvus-stack-app-20260624
-      description: Monk volume subdirectory used for stack Milvus data.
     etcd-host:
       type: string
       value: <- connection-hostname("metadata")
@@ -372,10 +370,6 @@ stack-local-etcd:
       env: ETCD_ROOT_PASSWORD
       value: ""
       description: Sensitive etcd password placeholder; unused while local etcd auth is disabled.
-    data-volume-name:
-      type: string
-      value: milvus-stack-local-etcd-20260624
-      description: Monk volume subdirectory used for local stack etcd data.
 
   connections:
     self:
@@ -407,10 +401,6 @@ stack-local-object-storage:
     private: false
 
   variables:
-    minio-storage-name:
-      type: string
-      value: milvus-stack-local-minio-20260624
-      description: Monk volume subdirectory used for local stack MinIO object data.
     minio-root-user:
       type: string
       env: MINIO_ROOT_USER
@@ -447,10 +437,6 @@ stack-local-app:
     private: false
 
   variables:
-    storage-volume-name:
-      type: string
-      value: milvus-stack-local-app-20260624
-      description: Monk volume subdirectory used for local stack Milvus data.
     etcd-host:
       type: string
       value: <- connection-hostname("metadata")
@@ -507,7 +493,6 @@ stack-local-app:
       container: milvus
       port: <- $management-port
       protocol: tcp
-      publish: true
       host-port: <- $management-host-port
       description: Published local Milvus management HTTP endpoint used for standalone verification.
 
